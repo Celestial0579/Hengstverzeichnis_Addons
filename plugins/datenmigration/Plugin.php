@@ -301,6 +301,8 @@ final class Exportauswahl {
         'api_keys' => self::GRUPPE_BENUTZER,
         'password_resets' => self::GRUPPE_BENUTZER,
         'login_attempts' => self::GRUPPE_BENUTZER,
+        // IP-Adressen von Besuchern der JSON-API (ab Kern 0.9.5).
+        'api_guest_requests' => self::GRUPPE_BENUTZER,
     ];
 
     /**

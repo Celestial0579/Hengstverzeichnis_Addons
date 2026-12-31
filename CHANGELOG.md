@@ -16,6 +16,12 @@ Release-Tags `vX.Y.z` folgen der Framework-Linie `X.Y`
   Angaben wie die Detailseite. Nötig ist Kern 0.9.5; auf älteren Kernen ändert
   sich nichts.
 
+### Sicherheit
+
+- **`datenmigration` (1.3.6): IP-Adressen von API-Besuchern nicht im
+  Standardexport.** Die neue Kerntabelle `api_guest_requests` gehört zu
+  „Benutzer, Gruppen, Rechte“ und geht nur mit, wenn das angehakt ist.
+
 ## [0.9.3] – 2026-12-31
 
 Passend zum Kern 0.9.4. `datenmigration` 1.3.5 lässt keine Datenbank-Kopien

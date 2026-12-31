@@ -28,7 +28,7 @@ Frage vorher. Jede Gruppe nennt ihre Tabellen und deren Zeilenzahl:
 | Addon-Daten | `plugins` und alles mit Präfix `plugin_` — außer Tabellen mit Fremdschlüssel auf `users` | an |
 | Einstellungen & Branding | `settings`, `addon_repos` | an |
 | Protokolle & Auskunftsanfragen | `audit_logs`, `gdpr_requests` | an |
-| **Benutzer, Gruppen, Rechte** | `users`, `groups`, `user_groups`, `group_permissions`, `api_keys`, `password_resets`, `login_attempts`, `user_passkeys`, `email_2fa_codes` und **jede Tabelle mit Fremdschlüssel auf `users`** (auch von Addons, z. B. `plugin_mitglieder_konten_zuordnung`) | **aus** |
+| **Benutzer, Gruppen, Rechte** | `users`, `groups`, `user_groups`, `group_permissions`, `api_keys`, `password_resets`, `login_attempts`, `api_guest_requests`, `user_passkeys`, `email_2fa_codes` und **jede Tabelle mit Fremdschlüssel auf `users`** (auch von Addons, z. B. `plugin_mitglieder_konten_zuordnung`) | **aus** |
 | Nicht zugeordnete Tabellen | alles Übrige (erscheint nur, wenn es welche gibt) | an |
 | Dateien | `public/uploads` und die Pferdefotos aus `storage/horses` | an |
 
