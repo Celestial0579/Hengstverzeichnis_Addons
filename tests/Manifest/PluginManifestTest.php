@@ -218,6 +218,42 @@ class PluginManifestTest extends TestCase {
     }
 
     /**
+     * Adressen in der JSON-API: Der Kern übergeht einen unvollständigen Eintrag
+     * und eine fehlerhafte openapi.json, ohne die Seite anzuhalten. Damit das
+     * nicht erst auf einer Installation auffällt, müssen hier alle Einträge
+     * gelten und beschrieben sein.
+     */
+    #[DataProvider('pluginSlugProvider')]
+    public function testApiAdressenGeltenUndSindBeschrieben(string $slug): void {
+        $fqcn = $this->loadPluginClass($slug);
+        $instance = new $fqcn();
+
+        if (!method_exists($instance, 'apiRoutes')) {
+            $this->assertFileDoesNotExist(self::PLUGINS_DIR . "/{$slug}/openapi.json", 'Beschreibung ohne Adressen.');
+            return;
+        }
+        if (!class_exists(\App\Api\AddonApi::class)) {
+            $this->markTestSkipped('Der gepinnte Kern kennt noch keine Addon-Adressen in der JSON-API (ab 0.9.5).');
+        }
+
+        $dir = self::PLUGINS_DIR . '/' . $slug;
+        $routen = [];
+        foreach ($instance->apiRoutes() as $i => $eintrag) {
+            $route = \App\Api\AddonApi::route($slug, $dir, $eintrag);
+            $this->assertNotNull($route, "apiRoutes()[{$i}] von '{$slug}' gilt nicht: Pfad, Recht oder Ziel fehlt.");
+            $routen[$route['path']] = $route;
+        }
+
+        $kern = (string) file_get_contents(\App\Controllers\ApiDescriptionController::DATEI);
+        $dokument = json_decode(\App\Api\AddonApi::beschreibung($kern, array_values($routen)), true);
+        foreach (array_keys($routen) as $pfad) {
+            $this->assertArrayHasKey($pfad, $dokument['paths'], "'{$slug}': {$pfad} fehlt in openapi.json, oder die Datei ist fehlerhaft.");
+        }
+        $erwartet = json_decode((string) file_get_contents($dir . '/openapi.json'), true);
+        $this->assertSameSize($routen, $erwartet['paths'], "'{$slug}': openapi.json beschreibt Adressen, die es nicht gibt.");
+    }
+
+    /**
      * Audit M27/M30: Jede Tabelle, die ein Addon anlegt, gehört in sein
      * Datenregister (`owns.tables`, Framework#338). Fehlt sie dort, meldet
      * die Rückfrage beim Deinstallieren nichts, „Daten löschen“ lässt sie

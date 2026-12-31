@@ -430,6 +430,24 @@ class Plugin {
             ],
         ];
     }
+
+    /**
+     * Adressen in der JSON-API (ab Kern 0.9.5). Der Kern stellt
+     * /api/v1/addons/zuchtschau-ergebnisse voran und prüft das Recht.
+     * Beschrieben sind sie in openapi.json.
+     *
+     * @return array<int, array{path:string, permission:array{0:string, 1:string}, callback:array}>
+     */
+    public function apiRoutes(): array {
+        require_once __DIR__ . '/ErgebnisseApi.php';
+        return [
+            [
+                'path' => '/horses/{id}/results',
+                'permission' => ['horses', 'view'],
+                'callback' => [ErgebnisseApi::class, 'forHorse'],
+            ],
+        ];
+    }
 }
 
 /**

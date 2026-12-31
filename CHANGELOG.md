@@ -8,6 +8,14 @@ Release-Tags `vX.Y.z` folgen der Framework-Linie `X.Y`
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **`zuchtschau-ergebnisse` (1.4.0): Ergebnisse über die JSON-API.**
+  `/api/v1/addons/zuchtschau-ergebnisse/horses/{id}/results` liefert die
+  Ergebnisse eines veröffentlichten Pferds samt Teilwertungen, mit denselben
+  Angaben wie die Detailseite. Nötig ist Kern 0.9.5; auf älteren Kernen ändert
+  sich nichts.
+
 ## [0.9.3] – 2026-12-31
 
 Passend zum Kern 0.9.4. `datenmigration` 1.3.5 lässt keine Datenbank-Kopien

@@ -59,6 +59,24 @@ der gewünschten Gruppe unter `/admin/groups` die Berechtigung
   einschließlich des Freitext-Kommentars, der Richternamen und Bewertungen
   enthalten kann.
 
+## Schnittstelle für Programme
+
+Ab Kern 0.9.5 liefert das Addon die Ergebnisse auch über die JSON-API des
+Kerns, etwa für eine App:
+
+```powershell
+(Invoke-RestMethod 'https://verzeichnis.example.org/api/v1/addons/zuchtschau-ergebnisse/horses/42/results').data
+```
+
+`42` ist die `id` des Pferds aus `/api/v1/horses`. Nötig ist das Recht „Pferde →
+Lesen“. Dürfen Gäste Pferde sehen, geht es ohne Schlüssel, sonst mit einem
+[API-Schlüssel](https://github.com/Celestial0579/Hengstverzeichnis_Framework/blob/main/docs/api.md#schritt-für-schritt-ausprobieren).
+Es kommen dieselben Angaben wie auf der öffentlichen
+Detailseite, also auch Richter und Kommentar, und nur bei veröffentlichten
+Pferden. Die Felder beschreibt `/api/openapi`, solange das Addon eingeschaltet
+ist. Auf älteren Kernen gibt es die Adresse nicht, alles andere läuft dort
+unverändert.
+
 ## Protokollierung
 
 Anlegen und Löschen von Ergebnissen und Teilwertungen stehen im Audit-Log des

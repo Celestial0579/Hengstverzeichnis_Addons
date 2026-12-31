@@ -1,0 +1,193 @@
+{
+  "paths": {
+    "/horses/{id}/results": {
+      "get": {
+        "operationId": "listHorseResults",
+        "summary": "Zuchtschau- und Körungsergebnisse eines Pferds",
+        "description": "Die Ergebnisse der Detailseite, neueste zuerst. Ohne Ergebnis ist die Liste leer.\n\nNötiges Recht: `horses.view`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "`id` aus `/api/v1/horses`.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Die Ergebnisse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Result"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht vorhanden oder nicht veröffentlicht. `unknown_address`: Die `id` ist keine Zahl ab 1.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    }
+                  ],
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "not_found",
+                        "unknown_address"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Result": {
+        "type": "object",
+        "required": [
+          "id",
+          "event_name",
+          "event_date",
+          "category",
+          "score",
+          "placement",
+          "judge",
+          "comment",
+          "parts"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "event_name": {
+            "type": "string"
+          },
+          "event_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Etwa Körung oder Zuchtschau, freier Text."
+          },
+          "score": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Note, freier Text wie erfasst (`8,5`)."
+          },
+          "placement": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "judge": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Richter."
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parts": {
+            "type": "array",
+            "description": "Teilwertungen in der Reihenfolge der Erfassung.",
+            "items": {
+              "$ref": "#/components/schemas/Part"
+            }
+          }
+        }
+      },
+      "Part": {
+        "type": "object",
+        "required": [
+          "name",
+          "rating",
+          "score",
+          "placement",
+          "distance",
+          "time"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wertung."
+          },
+          "score": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Note."
+          },
+          "placement": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "distance": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
