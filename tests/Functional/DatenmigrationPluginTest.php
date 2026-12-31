@@ -74,10 +74,8 @@ class DatenmigrationPluginTest extends FunctionalTestCase {
         preg_match('/filename="([^"]+)"/', $disposition, $m);
         $this->assertNotEmpty($m, "Kein Dateiname im Content-Disposition: {$disposition}");
 
-        // Der Export legt jedes Archiv zusätzlich in var/datenmigration ab
-        // (der Weg für große Archive). In der Testinstanz sind das komplette
-        // Datenbank-Dumps, die sich sonst über die Läufe hinweg ansammeln -
-        // sie kommen deshalb am Ende des Tests weg.
+        // Mit dem Haken "ablegen" bleibt das Archiv in var/datenmigration -
+        // hier eine komplette Kopie der Testdatenbank, die am Ende wegkommt.
         $this->aufzuraeumen[] = $this->stageDir() . '/' . $m[1];
 
         return ['name' => $m[1], 'body' => $antwort->body];
@@ -736,6 +734,126 @@ class DatenmigrationPluginTest extends FunctionalTestCase {
 
         $stmt = $db->prepare('UPDATE horses SET breeding_station_id = NULL WHERE name = ?');
         $stmt->execute([$horseName]);
+    }
+
+    /** @return array<int, string> alles, was nach einem Export aussieht - auch Zwischendateien */
+    private function exportReste(): array {
+        $namen = array_values(array_filter(
+            scandir($this->stageDir()) ?: [],
+            static fn(string $f): bool => preg_match('/^(datenmigration-|\.export-|\.dump-)/', $f) === 1
+        ));
+        sort($namen);
+        return $namen;
+    }
+
+    /**
+     * Ohne Haken bleibt nach dem Herunterladen nichts auf dem Server
+     * (Audit T74): Jeder Export war sonst eine vergessene Datenbankkopie.
+     */
+    public function testExportBleibtOhneHakenNichtAufDemServer(): void {
+        $admin = $this->aktiviertesAddon();
+        $vorher = $this->exportReste();
+
+        $form = $admin->get('/plugin/datenmigration/export');
+        $this->assertMatchesRegularExpression('/<input type="checkbox" name="ablegen" value="1">/', $form->body, 'Der Haken ist standardmäßig aus.');
+
+        $archiv = $this->erstelleArchiv($admin, ['einstellungen']);
+        $pfad = sys_get_temp_dir() . '/dm-ohneablage-' . uniqid() . (str_ends_with($archiv['name'], '.gz') ? '.tar.gz' : '.tar');
+        file_put_contents($pfad, $archiv['body']);
+        $eintraege = $this->archivEintraege($pfad);
+        unlink($pfad);
+
+        $this->assertArrayHasKey('database.sql', $eintraege, 'Der Download selbst ist vollständig.');
+        $this->assertSame($vorher, $this->exportReste(), 'Weder Archiv noch Zwischendatei bleiben liegen.');
+    }
+
+    /**
+     * Der Dateiname des Downloads nennt nur die Sekunde. Liegt unter ihm schon
+     * ein Archiv, darf ein Export ohne Haken es weder ersetzen noch löschen.
+     */
+    public function testExportOhneHakenLaesstGleichnamigesArchivLiegen(): void {
+        $admin = $this->aktiviertesAddon();
+        if (!is_dir($this->stageDir())) {
+            mkdir($this->stageDir(), 0750, true);
+        }
+        $namen = [];
+        for ($t = time(), $ende = $t + 60; $t <= $ende; $t++) {
+            foreach (['.tar.gz', '.tar'] as $ext) {
+                $namen[] = $name = 'datenmigration-teil-' . gmdate('Ymd-His', $t) . $ext;
+                $this->assertFileDoesNotExist($this->stageDir() . '/' . $name);
+                $this->aufzuraeumen[] = $this->stageDir() . '/' . $name;
+                file_put_contents($this->stageDir() . '/' . $name, 'liegt schon hier');
+            }
+        }
+
+        $archiv = $this->erstelleArchiv($admin, ['einstellungen']);
+
+        $this->assertContains($archiv['name'], $namen, 'Der Fall ist nicht eingetreten.');
+        clearstatcache();
+        $this->assertSame('liegt schon hier', @file_get_contents($this->stageDir() . '/' . $archiv['name']));
+    }
+
+    public function testExportMitHakenBleibtAufDemServer(): void {
+        $admin = $this->aktiviertesAddon();
+
+        $archiv = $this->erstelleArchiv($admin, ['einstellungen'], ['ablegen' => '1']);
+
+        $abgelegt = $this->stageDir() . '/' . $archiv['name'];
+        $this->assertFileExists($abgelegt);
+        $this->assertSame(hash('sha256', $archiv['body']), hash_file('sha256', $abgelegt));
+        $this->assertStringContainsString($archiv['name'], $admin->get('/plugin/datenmigration/uebersicht')->body);
+    }
+
+    /** Ein gerade entstehender Export steht nicht in der Liste, ein liegengebliebener verschwindet. */
+    public function testZwischenarchiveSindUnsichtbarUndWerdenAufgeraeumt(): void {
+        $admin = $this->aktiviertesAddon();
+        $frisch = '.export-frisch' . uniqid() . '.tar.gz';
+        $alt = '.export-alt' . uniqid() . '.tar.gz';
+        foreach ([$frisch, $alt] as $name) {
+            file_put_contents($this->stageDir() . '/' . $name, 'x');
+            $this->aufzuraeumen[] = $this->stageDir() . '/' . $name;
+        }
+        touch($this->stageDir() . '/' . $alt, time() - 7200);
+
+        $uebersicht = $admin->get('/plugin/datenmigration/uebersicht');
+
+        $this->assertStringNotContainsString($frisch, $uebersicht->body);
+        clearstatcache();
+        $this->assertFileExists($this->stageDir() . '/' . $frisch);
+        $this->assertFileDoesNotExist($this->stageDir() . '/' . $alt);
+    }
+
+    /** Der Haken überlebt die Warnseite und den Rückweg nach falschem Exportpasswort. */
+    public function testHakenAblegenGehtUnterwegsNichtVerloren(): void {
+        $admin = $this->aktiviertesAddon();
+        $form = $admin->get('/plugin/datenmigration/export');
+        $zurueck = $admin->post('/plugin/datenmigration/export', [
+            'csrf_token' => $form->formField('csrf_token') ?? '',
+            'gruppen' => ['einstellungen'],
+            'export_passwort' => 'kurz',
+            'export_passwort_wdh' => 'kurz',
+            'ablegen' => '1',
+        ]);
+        $this->assertStringContainsString('fehler=passwort', (string) $zurueck->location());
+        $angehakt = '/<input type="checkbox" name="ablegen" value="1" checked>/';
+        $this->assertMatchesRegularExpression($angehakt, $admin->get((string) $zurueck->location())->body);
+
+        $kontaktId = $this->createContact($admin, 'AblageKontakt-' . uniqid());
+        $db = Database::getInstance();
+        $horseName = 'AblagePferd-' . uniqid();
+        $db->prepare('INSERT INTO horses (name, status, sex, breeding_station_id) VALUES (?, ?, ?, ?)')
+            ->execute([$horseName, 'active', 'stallion', $kontaktId]);
+        try {
+            $warnung = $admin->post('/plugin/datenmigration/export', [
+                'csrf_token' => $form->formField('csrf_token') ?? '',
+                'gruppen' => ['pferde'],
+                'ablegen' => '1',
+            ]);
+            $this->assertStringContainsString('fehlende Gegenstücke', $warnung->body);
+            $this->assertMatchesRegularExpression($angehakt, $warnung->body);
+        } finally {
+            $db->prepare('DELETE FROM horses WHERE name = ?')->execute([$horseName]);
+        }
     }
 
     // -- Hilfen für die Import-Prüfung (Audit M1, M2, M3, N21, N23) -------
@@ -1471,6 +1589,214 @@ class DatenmigrationPluginTest extends FunctionalTestCase {
         $inhalt = (string) file_get_contents($schutz);
         $this->assertStringContainsString('Wiederhergestellt nach einem Datenmigrations-Import (#366)', $inhalt);
         $this->assertStringContainsString('Require all denied', $inhalt);
+    }
+
+    /**
+     * Audit T25: Lässt sich public/uploads nicht umbenennen (im Docker-Setup
+     * des Kerns ein eigenes Volume, rename() des Mountpoints scheitert), darf
+     * der Vollimport gleichnamige Dateien nicht ohne Rückweg überschreiben.
+     * Er ersetzt dann den Inhalt dateiweise; jedes überschriebene oder nur
+     * hier vorhandene Original liegt danach unter
+     * ersetzte-dateien-…/uploads, die Schutzdateien bleiben stehen, und es
+     * gibt (und nennt) kein public/uploads.import-alt.
+     *
+     * Nachgestellt wird der Mountpoint über ein schreibgeschütztes public/:
+     * Dann scheitert rename() von public/uploads ebenso, der Inhalt von
+     * public/uploads bleibt beschreibbar.
+     */
+    public function testVollarchivOhneUmbenennbaresUploadsSichertUeberschriebene(): void {
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $this->markTestSkipped('Als root greift der Schreibschutz von public/ nicht.');
+        }
+        $admin = $this->aktiviertesAddon();
+        $unique = uniqid();
+        $uploads = $this->frameworkRoot() . '/public/uploads';
+        $datei = $uploads . "/horses/dm-volume-{$unique}.txt";
+        $nurZiel = $uploads . "/horses/dm-volume-nurziel-{$unique}.txt";
+        $this->aufzuraeumen[] = $datei;
+        $this->aufzuraeumen[] = $nurZiel;
+        if (!is_dir(dirname($datei))) {
+            mkdir(dirname($datei), 0755, true);
+        }
+        file_put_contents($datei, "stand-des-archivs-{$unique}");
+
+        $archiv = $this->erstelleArchiv($admin, Exportauswahl::schluessel());
+        $name = $this->legeAb($archiv['body'], 'volume');
+
+        // Nach dem Export: die Zielinstanz hat einen neueren Stand derselben
+        // Datei und eine Datei, die das Archiv nicht kennt.
+        file_put_contents($datei, "neuerer-stand-des-ziels-{$unique}");
+        file_put_contents($nurZiel, "nur-auf-dem-ziel-{$unique}");
+        $this->assertFileExists($uploads . '/.htaccess', 'Vorbedingung: Schutzdatei des Kerns');
+
+        $preview = $admin->get('/plugin/datenmigration/import/pruefen?datei=' . urlencode($name));
+        $public = dirname($uploads);
+        $rechte = fileperms($public) & 0777;
+        chmod($public, 0555);
+        clearstatcache();
+        try {
+            if (is_writable($public)) {
+                $this->markTestSkipped('public/ lässt sich hier nicht schreibschützen.');
+            }
+            $apply = $admin->post('/plugin/datenmigration/import/anwenden', [
+                'csrf_token' => $preview->formField('csrf_token') ?? '',
+                'datei' => $name,
+                'bestaetigt' => '1',
+            ] + $this->pflichtwahl($preview));
+        } finally {
+            chmod($public, $rechte);
+            clearstatcache();
+        }
+        $this->assertSame('/login?import=fertig', $apply->location(), "Import fehlgeschlagen, Body: {$apply->body}");
+
+        $this->assertSame("stand-des-archivs-{$unique}", file_get_contents($datei), 'Stand des Archivs nicht übernommen');
+        $this->assertFileDoesNotExist($nurZiel, 'Datei nur auf dem Ziel steht nach dem Vollimport noch');
+        $this->assertDirectoryDoesNotExist($uploads . '.import-alt', 'Ein Verzeichnistausch hätte scheitern müssen');
+
+        $gesichert = glob($this->stageDir() . "/ersetzte-dateien-*/uploads/horses/dm-volume-{$unique}.txt") ?: [];
+        $this->assertCount(1, $gesichert, 'Kein Rückweg für die überschriebene Datei');
+        $this->assertSame("neuerer-stand-des-ziels-{$unique}", file_get_contents($gesichert[0]));
+        $entfernt = glob($this->stageDir() . "/ersetzte-dateien-*/uploads/horses/dm-volume-nurziel-{$unique}.txt") ?: [];
+        $this->assertCount(1, $entfernt, 'Kein Rückweg für die entfernte Datei');
+        $this->assertSame("nur-auf-dem-ziel-{$unique}", file_get_contents($entfernt[0]));
+
+        $this->assertFileExists($uploads . '/.htaccess', 'Schutzdatei nach dem dateiweisen Ersetzen weg');
+    }
+
+    /**
+     * Audit T74: Export-Archive und Sicherungs-Dumps sind vollständige
+     * Datenbankkopien. Die Übersicht listet beide und löscht sie einzeln -
+     * nur mit gültigem CSRF-Token und nur Namen aus der Ablage.
+     */
+    public function testAblageDateienLassenSichLoeschen(): void {
+        $admin = $this->aktiviertesAddon();
+        $unique = uniqid();
+        $archiv = "loeschtest-{$unique}.tar";
+        $sicherung = 'sicherung-vor-import-' . gmdate('Ymd-His', time() - 86400 * 400) . '.sql.gz';
+        $archivPfad = $this->stageDir() . '/' . $archiv;
+        $sicherungPfad = $this->stageDir() . '/' . $sicherung;
+        $this->aufzuraeumen[] = $archivPfad;
+        $this->aufzuraeumen[] = $sicherungPfad;
+        file_put_contents($archivPfad, 'archiv');
+        file_put_contents($sicherungPfad, 'sicherung');
+
+        $uebersicht = $admin->get('/plugin/datenmigration/uebersicht');
+        $this->assertStringContainsString($archiv, $uebersicht->body);
+        $this->assertStringContainsString($sicherung, $uebersicht->body);
+        $this->assertStringContainsString('/plugin/datenmigration/ablage/loeschen', $uebersicht->body);
+
+        // Löschen ist endgültig: Jeder Löschen-Knopf fragt vorher nach, wie
+        // "Import anwenden" auch.
+        $formulare = preg_match_all('#<form[^>]*action="/plugin/datenmigration/ablage/loeschen"[^>]*>#',
+            $uebersicht->body, $treffer);
+        $this->assertGreaterThanOrEqual(2, $formulare, 'Archiv und Sicherung brauchen je einen Löschen-Knopf');
+        foreach ($treffer[0] as $form) {
+            $this->assertMatchesRegularExpression('/onsubmit="return confirm\\(\'[^\']+\'\\);"/', $form,
+                "Löschen ohne Rückfrage: {$form}");
+        }
+
+        // Ohne gültiges Token bleibt alles liegen.
+        $admin->post('/plugin/datenmigration/ablage/loeschen', ['csrf_token' => 'falsch', 'datei' => $archiv]);
+        $this->assertFileExists($archivPfad, 'Gelöscht ohne gültiges CSRF-Token');
+
+        // Nur Namen, die die Übersicht anbietet. Die fremden Dateien liegen
+        // wirklich in der Ablage - sonst wiese schon is_file() sie ab, und
+        // eine fehlende Namensprüfung fiele nicht auf: die Zwischendatei
+        // eines laufenden Imports, eine beliebige Datei und ein Name, der nur
+        // wie eine Sicherung beginnt.
+        $fremde = [
+            ".import-{$unique}.sql" => 'zwischendatei',
+            "notiz-{$unique}.txt" => 'notiz',
+            "sicherung-vor-import-{$unique}.sql" => 'keine-sicherung',
+        ];
+        foreach ($fremde as $fremd => $inhalt) {
+            $this->aufzuraeumen[] = $this->stageDir() . '/' . $fremd;
+            file_put_contents($this->stageDir() . '/' . $fremd, $inhalt);
+        }
+        foreach (array_merge(array_keys($fremde), ['../../composer.json']) as $fremd) {
+            $antwort = $admin->post('/plugin/datenmigration/ablage/loeschen', [
+                'csrf_token' => $this->currentCsrfToken($admin),
+                'datei' => $fremd,
+            ]);
+            $this->assertNull($antwort->location(), "{$fremd}: als gelöscht gemeldet");
+        }
+        clearstatcache();
+        foreach ($fremde as $fremd => $inhalt) {
+            $this->assertFileExists($this->stageDir() . '/' . $fremd, "{$fremd}: fremde Datei gelöscht");
+            $this->assertSame($inhalt, file_get_contents($this->stageDir() . '/' . $fremd));
+        }
+
+        foreach ([$archiv => $archivPfad, $sicherung => $sicherungPfad] as $name => $pfad) {
+            $antwort = $admin->post('/plugin/datenmigration/ablage/loeschen', [
+                'csrf_token' => $this->currentCsrfToken($admin),
+                'datei' => $name,
+            ]);
+            $this->assertSame('/plugin/datenmigration/uebersicht?hinweis=geloescht', $antwort->location(),
+                "{$name} nicht gelöscht, Body: {$antwort->body}");
+            clearstatcache();
+            $this->assertFileDoesNotExist($pfad);
+        }
+    }
+
+    /**
+     * Audit T74: Löschen von Archiven und Sicherungen ist wie Export und
+     * Import Administratoren vorbehalten. Ein Redakteur mit dem Modulrecht
+     * datenmigration.import löscht weder ein Archiv noch eine Sicherung -
+     * sonst nähme er nach einem Import den einzigen Rückweg weg.
+     */
+    public function testAblageLoeschenVerlangtAdminZusaetzlichZumModulrecht(): void {
+        $admin = $this->aktiviertesAddon();
+        $unique = uniqid();
+        $archiv = "loeschtest-redakteur-{$unique}.tar";
+        $sicherung = 'sicherung-vor-import-' . gmdate('Ymd-His', time() - 86400 * 401) . '.sql.gz';
+        $archivPfad = $this->stageDir() . '/' . $archiv;
+        $sicherungPfad = $this->stageDir() . '/' . $sicherung;
+        $this->aufzuraeumen[] = $archivPfad;
+        $this->aufzuraeumen[] = $sicherungPfad;
+        file_put_contents($archivPfad, 'archiv');
+        file_put_contents($sicherungPfad, 'sicherung');
+
+        $editorGroupId = $this->findBuiltinGroupId($admin, 'Editor');
+        $editor = $this->createAndLoginEditor(
+            $admin,
+            "dmloeschen{$unique}",
+            "datenmigration-loeschen-{$unique}@example.com",
+            [$editorGroupId]
+        );
+        // Das Modulrecht ausdrücklich zuweisen: Ohne es schiede der Redakteur
+        // schon an requirePermission() aus, und die Adminpflicht dahinter
+        // bliebe ungeprüft.
+        $this->setGroupPermissions($admin, $editorGroupId, self::EDITOR_DEFAULT_PERMISSIONS + [
+            'datenmigration' => ['import'],
+        ]);
+
+        try {
+            // Gültiges Token: Sonst endete der POST an der CSRF-Prüfung, und
+            // eine fehlende Adminpflicht fiele nicht auf.
+            $csrf = $this->editorCsrfToken($editor);
+            $this->assertNotSame('', $csrf, 'Kein CSRF-Token für den Redakteur');
+            foreach ([$archiv => $archivPfad, $sicherung => $sicherungPfad] as $name => $pfad) {
+                $antwort = $editor->post('/plugin/datenmigration/ablage/loeschen', [
+                    'csrf_token' => $csrf,
+                    'datei' => $name,
+                ]);
+                $this->assertSame(403, $antwort->statusCode, "{$name}: Löschen ohne Adminrechte nicht abgewiesen");
+                clearstatcache();
+                $this->assertFileExists($pfad, "{$name}: vom Redakteur gelöscht");
+            }
+
+            // Gegenprobe: Der Admin löscht dieselbe Datei - sonst belegte der
+            // Test nur, dass die Route kaputt ist.
+            $antwort = $admin->post('/plugin/datenmigration/ablage/loeschen', [
+                'csrf_token' => $this->currentCsrfToken($admin),
+                'datei' => $sicherung,
+            ]);
+            $this->assertSame('/plugin/datenmigration/uebersicht?hinweis=geloescht', $antwort->location(),
+                "Adminweg gesperrt, Body: {$antwort->body}");
+        } finally {
+            // Die Editor-Gruppe ist geteilter Zustand der Suite.
+            $this->setGroupPermissions($admin, $editorGroupId, self::EDITOR_DEFAULT_PERMISSIONS);
+        }
     }
 
     /**

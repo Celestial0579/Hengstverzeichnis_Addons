@@ -121,12 +121,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/Celestial0579/Hengstverzeichnis_Framework.git",
-                "reference": "0b18602f6e2b0cf66c9ea2227afa765d44b4f5c7"
+                "reference": "7314532094ce2493da58439c0cf21cd74117ad50"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Celestial0579/Hengstverzeichnis_Framework/zipball/0b18602f6e2b0cf66c9ea2227afa765d44b4f5c7",
-                "reference": "0b18602f6e2b0cf66c9ea2227afa765d44b4f5c7",
+                "url": "https://api.github.com/repos/Celestial0579/Hengstverzeichnis_Framework/zipball/7314532094ce2493da58439c0cf21cd74117ad50",
+                "reference": "7314532094ce2493da58439c0cf21cd74117ad50",
                 "shasum": ""
             },
             "require": {
@@ -161,7 +161,7 @@
                 "source": "https://github.com/Celestial0579/Hengstverzeichnis_Framework/tree/main",
                 "issues": "https://github.com/Celestial0579/Hengstverzeichnis_Framework/issues"
             },
-            "time": "2026-11-24T02:36:32+00:00"
+            "time": "2026-12-31T03:57:23+00:00"
         },
         {
             "name": "myclabs/deep-copy",

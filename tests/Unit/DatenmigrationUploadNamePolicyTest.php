@@ -62,6 +62,11 @@ class DatenmigrationUploadNamePolicyTest extends TestCase {
             'Skript' => ['tu.sh'],
             'Archiv' => ['daten.zip'],
             'Unbekannte Endung' => ['datei.xyz'],
+            // SVG kann Skript enthalten und läge ohne CSP-Sandbox in der
+            // Origin der Instanz (Stored XSS) - der Kern lehnt SVG ebenfalls ab.
+            'SVG' => ['branding/logo.svg'],
+            'Grossgeschriebenes SVG' => ['LOGO.SVG'],
+            'SVG mit Punkt im Namen' => ['logo.2024.svg'],
         ];
     }
 

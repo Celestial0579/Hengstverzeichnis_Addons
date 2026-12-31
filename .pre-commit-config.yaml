@@ -1,14 +1,17 @@
+# Hook-Repos per Commit-SHA festgenagelt, nicht per Tag: Ein Tag laesst sich
+# verschieben, und die CI fuehrt den Code dieser Repos aus. Der Kommentar
+# "frozen" nennt den Tag. Aktualisieren mit: pre-commit autoupdate --freeze
 repos:
 - repo: https://github.com/digitalpulp/pre-commit-php
-  rev: 1.4.0
+  rev: f9f30f819d34faa2375e7000822efab0ef677200  # frozen: 1.4.0
   hooks:
   - id: php-lint-all
 - repo: https://github.com/gitleaks/gitleaks
-  rev: v8.30.1
+  rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
   hooks:
   - id: gitleaks
 - repo: https://github.com/jumanjihouse/pre-commit-hooks
-  rev: 3.0.0
+  rev: 38980559e3a605691d6579f96222c30778e5a69e  # frozen: 3.0.0
   hooks:
   - id: shellcheck
     # Schwelle ausdruecklich festgelegt: Ohne sie entscheidet die
@@ -17,7 +20,7 @@ repos:
     # Ein Pflicht-Check, dessen Ergebnis von der Laufumgebung abhaengt, ist keiner.
     args: ["--severity=warning"]
 - repo: https://github.com/pre-commit/pre-commit-hooks
-  rev: v6.0.0
+  rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
   hooks:
   - id: end-of-file-fixer
   - id: trailing-whitespace

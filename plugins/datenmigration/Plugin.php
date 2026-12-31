@@ -127,6 +127,11 @@ class Plugin {
              'callback' => [MigrationController::class, 'preview']],
             ['method' => 'POST', 'path' => '/import/anwenden',
              'callback' => [MigrationController::class, 'apply']],
+            // Export-Archive und Sicherungs-Dumps sind vollständige
+            // Datenbankkopien; ohne Lösch-Aktion blieben sie bis zur
+            // Deinstallation in var/datenmigration liegen.
+            ['method' => 'POST', 'path' => '/ablage/loeschen',
+             'callback' => [MigrationController::class, 'ablageLoeschen']],
         ];
     }
 }
@@ -616,10 +621,16 @@ final class UploadNamePolicy {
      * Betreiber soll entscheiden, ob die Datei ins Archiv gehört oder die
      * Liste erweitert wird.
      *
+     * SVG steht bewusst NICHT auf der Liste: Eine SVG-Datei kann Skript
+     * enthalten, und public/uploads liefert sie ohne CSP-Sandbox und ohne
+     * Content-Disposition in der Origin der Instanz aus (Stored XSS). Der Kern
+     * lehnt SVG beim Logo-Upload aus demselben Grund ab; ein Archiv darf
+     * diesen Schutz nicht umgehen.
+     *
      * @var array<int, string>
      */
     public const ERLAUBTE_ENDUNGEN = [
-        'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'svg',
+        'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif',
         'pdf', 'txt', 'csv',
     ];
 
@@ -2248,7 +2259,8 @@ class MigrationController extends BaseController {
     private function stagedArchives(): array {
         $out = [];
         foreach (scandir($this->stageDir()) ?: [] as $f) {
-            if (preg_match('/\.tar(\.gz)?$/', $f) && !str_starts_with($f, 'sicherung-')) {
+            // Versteckte Namen sind Exporte, die gerade entstehen.
+            if (preg_match('/^[^.].*\.tar(\.gz)?$/', $f) && !str_starts_with($f, 'sicherung-')) {
                 $out[] = $f;
             }
         }
@@ -2256,10 +2268,27 @@ class MigrationController extends BaseController {
         return $out;
     }
 
+    /** @return array<int, string> Sicherungs-Dumps vor einem Import in var/datenmigration */
+    private function stagedSicherungen(): array {
+        $out = [];
+        foreach (scandir($this->stageDir()) ?: [] as $f) {
+            if (self::istSicherungsName($f)) {
+                $out[] = $f;
+            }
+        }
+        sort($out);
+        return $out;
+    }
+
+    /** Genau die Namen, die importiere() für den Sicherungs-Dump vergibt. */
+    private static function istSicherungsName(string $name): bool {
+        return preg_match('/^sicherung-vor-import-\d{8}-\d{6}\.sql(\.gz)?$/', $name) === 1;
+    }
+
     /** Dateiname aus Request-Parameter — strikt auf die Ablage begrenzt. */
     private function stagedPath(string $name): ?string {
         $name = basename($name);
-        if (!preg_match('/^[A-Za-z0-9._-]+\.tar(\.gz)?$/', $name) || str_starts_with($name, 'sicherung-')) {
+        if (!preg_match('/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.tar(\.gz)?$/', $name) || str_starts_with($name, 'sicherung-')) {
             return null;
         }
         $path = $this->stageDir() . '/' . $name;
@@ -2550,7 +2579,7 @@ class MigrationController extends BaseController {
 
     /**
      * Zwischendateien, die ein abgebrochener Lauf liegen gelassen hat
-     * (Export-Dump, geprüfter Import-Dump). Sie enthalten Datenbankinhalt,
+     * (Export-Dump, Export-Archiv, geprüfter Import-Dump). Sie enthalten Datenbankinhalt,
      * im Fall des Imports womöglich Zugangsmaterial - normalerweise räumen
      * finally und eine Shutdown-Funktion sie weg, ein harter Abbruch
      * (getöteter Worker) kommt aber an beidem vorbei. Älter als eine Stunde
@@ -2559,7 +2588,8 @@ class MigrationController extends BaseController {
     private function raeumeZwischendateienAuf(): void {
         $dateien = array_merge(
             glob($this->stageDir() . '/.import-*.sql') ?: [],
-            glob($this->stageDir() . '/.dump-*.sql') ?: []
+            glob($this->stageDir() . '/.dump-*.sql') ?: [],
+            glob($this->stageDir() . '/.export-*') ?: []
         );
         foreach ($dateien as $datei) {
             $alter = @filemtime($datei);
@@ -2585,6 +2615,9 @@ class MigrationController extends BaseController {
         if ($notice === 'hochgeladen') {
             $content .= '<p class="alert alert-success">Archiv hochgeladen - unten prüfen und anwenden.</p>';
         }
+        if ($notice === 'geloescht') {
+            $content .= '<p class="alert alert-success">Datei aus <code>var/datenmigration/</code> gelöscht.</p>';
+        }
         if ($notice === 'importiert') {
             $content .= '<p class="alert alert-success">Archiv eingespielt. Ersetzt wurden nur die Tabellen, die '
                 . 'die Vorschau nach Prüfung des Dumps mit „wird ersetzt“ geführt hat; alle übrigen blieben '
@@ -2605,7 +2638,8 @@ class MigrationController extends BaseController {
 
         if ($canExport) {
             $content .= '<h2>Export</h2><p><a class="btn" href="/plugin/datenmigration/export">Export-Archiv zusammenstellen</a></p>'
-                . '<p><small>Das Archiv wird zusätzlich in <code>var/datenmigration/</code> abgelegt.</small></p>';
+                . '<p><small>Das Archiv wird nach dem Herunterladen vom Server gelöscht, außer Sie haken beim '
+                . 'Erstellen „auf dem Server ablegen“ an.</small></p>';
         }
 
         if ($canImport) {
@@ -2618,6 +2652,16 @@ class MigrationController extends BaseController {
             $content .= '<p><small>Große Archive (über der PHP-Upload-Grenze) direkt nach '
                 . '<code>var/datenmigration/</code> legen - sie erscheinen dann in dieser Liste.</small></p>';
 
+            // Löschen ist endgültig, eine Sicherung oft der einzige Rückweg nach
+            // einem Import - deshalb wie beim Anwenden erst nachfragen. Die
+            // Fragen sind feste Texte ohne Dateinamen (kein Escaping im JS).
+            $loeschen = static fn(string $name, string $frage): string =>
+                '<form method="POST" action="/plugin/datenmigration/ablage/loeschen" style="display:inline;" '
+                . 'onsubmit="return confirm(\'' . $frage . '\');">'
+                . '<input type="hidden" name="csrf_token" value="' . $csrf . '">'
+                . '<input type="hidden" name="datei" value="' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . '">'
+                . ' <button type="submit" class="btn btn-danger">Löschen</button></form>';
+
             $archives = $this->stagedArchives();
             if ($archives) {
                 $content .= '<h3>Bereitliegende Archive</h3><ul>';
@@ -2625,11 +2669,30 @@ class MigrationController extends BaseController {
                     $safe = htmlspecialchars($a, ENT_QUOTES, 'UTF-8');
                     $size = filesize($this->stageDir() . '/' . $a);
                     $content .= '<li><code>' . $safe . '</code> (' . number_format($size / 1048576, 1, ',', '.') . ' MB) '
-                        . '- <a href="/plugin/datenmigration/import/pruefen?datei=' . urlencode($a) . '">Prüfen &amp; anwenden</a></li>';
+                        . '- <a href="/plugin/datenmigration/import/pruefen?datei=' . urlencode($a) . '">Prüfen &amp; anwenden</a>'
+                        . $loeschen($a, 'Dieses Archiv endgültig löschen? Das lässt sich nicht rückgängig machen.') . '</li>';
                 }
                 $content .= '</ul>';
             } else {
                 $content .= '<p>Keine Archive in <code>var/datenmigration/</code>.</p>';
+            }
+
+            $sicherungen = $this->stagedSicherungen();
+            if ($sicherungen) {
+                $content .= '<h3>Sicherungen vor einem Import</h3><ul>';
+                foreach ($sicherungen as $b) {
+                    $safe = htmlspecialchars($b, ENT_QUOTES, 'UTF-8');
+                    $size = filesize($this->stageDir() . '/' . $b);
+                    $content .= '<li><code>' . $safe . '</code> (' . number_format($size / 1048576, 1, ',', '.') . ' MB)'
+                        . $loeschen($b, 'Diese Sicherung endgültig löschen? Sie ist oft der einzige Rückweg '
+                            . 'nach einem Import und lässt sich nicht wiederherstellen.') . '</li>';
+                }
+                $content .= '</ul>';
+            }
+            if ($archives || $sicherungen) {
+                $content .= '<p><small>Archive und Sicherungen sind vollständige Kopien der Datenbank (Sicherungen '
+                    . 'samt Benutzerkonten). Nach einem gelungenen Umzug hier löschen, damit sie nicht in '
+                    . 'Server-Backups weiterleben. Gelöschte Dateien sind endgültig weg.</small></p>';
             }
         }
 
@@ -2725,9 +2788,24 @@ class MigrationController extends BaseController {
         }
 
         $content .= $this->passwortAbschnitt(false);
+        $content .= $this->ablageAbschnitt(($_GET['ablegen'] ?? '') === '1');
         $content .= '<button type="submit" class="btn">Archiv erstellen und herunterladen</button></form>';
         $content .= '<p><a href="/plugin/datenmigration/uebersicht">Zurück</a></p></div>';
         PluginPage::render('Datenmigration - Export', $content);
+    }
+
+    /**
+     * Der Haken "auf dem Server ablegen" (Audit T74), standardmäßig aus:
+     * Jeder Export ließ bisher eine Datenbankkopie in var/datenmigration
+     * zurück, ohne dass es jemandem auffiel. Gebraucht wird die Ablage nur
+     * für Archive, die sich nicht über den Browser laden lassen.
+     */
+    private function ablageAbschnitt(bool $angehakt): string {
+        return '<div class="form-group"><label><input type="checkbox" name="ablegen" value="1"'
+            . ($angehakt ? ' checked' : '') . '> Archiv zusätzlich auf dem Server ablegen</label>'
+            . '<p><small>Nur nötig, wenn Sie es per SFTP abholen. Es bleibt dann in '
+            . '<code>var/datenmigration/</code>, bis Sie es löschen. Ohne den Haken löscht der Server das Archiv, '
+            . 'sobald es heruntergeladen ist.</small></p></div>';
     }
 
     /**
@@ -2773,6 +2851,8 @@ class MigrationController extends BaseController {
             exit;
         }
 
+        $ablegen = ($_POST['ablegen'] ?? '') === '1';
+
         // Exportpasswort zuerst (Audit M25): Ein Tippfehler in der
         // Wiederholung darf nicht erst nach der Warnseite auffallen. Das
         // Passwort selbst geht nie in eine URL, ein Formularfeld oder ein
@@ -2781,7 +2861,8 @@ class MigrationController extends BaseController {
         if ($passwort !== (string) ($_POST['export_passwort_wdh'] ?? '')
             || ($passwort !== '' && mb_strlen($passwort, 'UTF-8') < Geheimnisumschlag::MIN_PASSWORT)
             || ($passwort === '' && ($_POST['mit_passwort'] ?? '') === '1')) {
-            header('Location: /plugin/datenmigration/export?fehler=passwort&' . http_build_query(['gruppen' => $auswahl]));
+            header('Location: /plugin/datenmigration/export?fehler=passwort&'
+                . http_build_query(['gruppen' => $auswahl] + ($ablegen ? ['ablegen' => '1'] : [])));
             exit;
         }
 
@@ -2810,7 +2891,7 @@ class MigrationController extends BaseController {
                 . 'kommen die Pferde auf der Zielinstanz ohne ihre Fotos an.';
         }
         if ($warnungen !== [] && ($_POST['trotzdem'] ?? '') !== '1') {
-            $this->renderExportWarnung($auswahl, $warnungen, $passwort !== '');
+            $this->renderExportWarnung($auswahl, $warnungen, $passwort !== '', $ablegen);
             return;
         }
 
@@ -2857,7 +2938,16 @@ class MigrationController extends BaseController {
 
         $ext = function_exists('gzopen') ? '.tar.gz' : '.tar';
         $filename = ($vollstaendig ? 'datenmigration-' : 'datenmigration-teil-') . gmdate('Ymd-His') . $ext;
-        $path = $this->stageDir() . '/' . $filename;
+        // Gebaut wird immer unter einem versteckten Namen (Audit T74): Ein
+        // abgebrochener Export hinterlässt so kein halbes Archiv in der Liste.
+        // Die Shutdown-Funktion räumt auch nach Zeitlimit, vollem Speicher
+        // oder abgebrochenem Download auf.
+        $path = $this->stageDir() . '/.export-' . bin2hex(random_bytes(8)) . $ext;
+        register_shutdown_function(static function () use ($path): void {
+            if (is_file($path)) {
+                @unlink($path);
+            }
+        });
 
         // Der Dump geht über eine Zwischendatei statt über einen String im
         // Speicher: DatabaseDumper::dumpTo() ist streamend (Framework#231),
@@ -2907,6 +2997,14 @@ class MigrationController extends BaseController {
             @unlink($dumpDatei);
         }
 
+        if ($ablegen) {
+            $ziel = $this->stageDir() . '/' . $filename;
+            if (!rename($path, $ziel)) {
+                throw new \RuntimeException("Archiv ließ sich nicht ablegen: {$ziel}");
+            }
+            $path = $ziel;
+        }
+
         PluginAudit::log(
             'datenmigration',
             'Export-Archiv erstellt',
@@ -2914,6 +3012,7 @@ class MigrationController extends BaseController {
             ($vollstaendig ? 'Vollarchiv' : 'Teilarchiv') . ': ' . implode(', ', $auswahl)
                 . ' - ' . count($tabellen) . ' Tabelle(n), ' . count($uploadFiles) . ' Upload-Datei(en), '
                 . count($horseFiles) . ' Pferdefoto(s)'
+                . ($ablegen ? ', auf dem Server abgelegt' : ', nicht auf dem Server abgelegt')
                 . ($geheimnisse !== null
                     ? ', Zugangsdaten mit Exportpasswort mitgenommen (' . count($geheim['settings'])
                         . ' Einstellung(en), ' . count($geheim['users_totp']) . ' TOTP-Geheimnis(se))'
@@ -2924,6 +3023,12 @@ class MigrationController extends BaseController {
         header('Content-Disposition: attachment; filename="' . $filename . '"');
         header('Content-Length: ' . (string) filesize($path));
         $out = fopen($path, 'rb');
+        if (!$ablegen) {
+            // Schon vor dem Senden: Unter Linux bleibt der Inhalt über $out
+            // lesbar, und selbst ein hart beendeter Prozess lässt nichts
+            // zurück. Wo das nicht geht, räumt die Shutdown-Funktion auf.
+            @unlink($path);
+        }
         while (!feof($out)) {
             echo fread($out, 1024 * 512);
         }
@@ -2938,7 +3043,7 @@ class MigrationController extends BaseController {
      * @param array<int, string> $auswahl
      * @param array<int, string> $warnungen
      */
-    private function renderExportWarnung(array $auswahl, array $warnungen, bool $mitPasswort): void {
+    private function renderExportWarnung(array $auswahl, array $warnungen, bool $mitPasswort, bool $ablegen): void {
         $e = fn ($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
         $csrf = $e(Router::generateCsrfToken());
 
@@ -2962,12 +3067,13 @@ class MigrationController extends BaseController {
         // Das Passwort wird NICHT als verstecktes Feld weitergereicht
         // (Audit M25) - es stünde sonst im Quelltext dieser Seite.
         $content .= $this->passwortAbschnitt($mitPasswort);
+        $content .= $this->ablageAbschnitt($ablegen);
         $content .= '<button type="submit" class="btn">Archiv trotzdem so erstellen</button></form>';
 
         // http_build_query trennt mit "&"; in einem HTML-Attribut gehört
         // "&amp;" hin, sonst deutet der Parser "&gruppen" als Entität.
         $content .= '<p><a href="/plugin/datenmigration/export?'
-            . $e(http_build_query(['gruppen' => $auswahl])) . '">Auswahl ändern</a></p></div>';
+            . $e(http_build_query(['gruppen' => $auswahl] + ($ablegen ? ['ablegen' => '1'] : []))) . '">Auswahl ändern</a></p></div>';
         PluginPage::render('Datenmigration - Export', $content);
     }
 
@@ -3147,6 +3253,37 @@ class MigrationController extends BaseController {
             return;
         }
         header('Location: /plugin/datenmigration/uebersicht?hinweis=hochgeladen');
+        exit;
+    }
+
+    /**
+     * Löscht ein Export-/Import-Archiv oder einen Sicherungs-Dump aus
+     * var/datenmigration (Audit T74).
+     *
+     * Nur Namen, die die Übersicht selbst anbietet: Archive über
+     * stagedPath(), Sicherungen über das feste Namensmuster des Imports.
+     * Verzeichnisse (ersetzte-dateien-…) und Zwischendateien sind
+     * ausgenommen. Wie Export und Import nur für Administratoren.
+     */
+    public function ablageLoeschen(): void {
+        $this->requirePermission('datenmigration', 'import');
+        $this->requireAdminForFullAccess('ablage-loeschen');
+        if (!Router::verifyCsrfToken($_POST['csrf_token'] ?? '')) {
+            $this->renderForbidden('CSRF-Sicherheits-Token ungültig oder abgelaufen.');
+            return;
+        }
+        $name = basename((string) ($_POST['datei'] ?? ''));
+        $path = self::istSicherungsName($name) ? $this->stageDir() . '/' . $name : $this->stagedPath($name);
+        if ($path === null || !is_file($path) || is_link($path)) {
+            $this->fail('Unbekannte Datei - gelöscht werden können nur Archive und Sicherungen aus der Liste.');
+            return;
+        }
+        if (!@unlink($path)) {
+            $this->fail('Datei konnte nicht gelöscht werden: ' . $name);
+            return;
+        }
+        PluginAudit::log('datenmigration', 'Ablage-Datei gelöscht', $name, 'var/datenmigration/' . $name);
+        header('Location: /plugin/datenmigration/uebersicht?hinweis=geloescht');
         exit;
     }
 
@@ -4108,8 +4245,11 @@ class MigrationController extends BaseController {
         //       angefasst. Der frühere Code tauschte das Verzeichnis
         //       bedingungslos aus - ein Teilarchiv "nur Kontakte" hätte damit
         //       sämtliche Pferdebilder der Zielinstanz gelöscht.
-        //   (b) Vollarchiv mit Dateien: Verzeichnistausch wie bisher, der alte
-        //       Stand bleibt als .import-alt als zweiter Rückweg liegen.
+        //   (b) Vollarchiv mit Dateien: Verzeichnistausch, der alte Stand
+        //       bleibt als .import-alt als zweiter Rückweg liegen. Lässt sich
+        //       public/uploads nicht umbenennen (Docker-Volume, Mountpoint),
+        //       wird wie bei storage/horses der Inhalt dateiweise ersetzt, mit
+        //       Sicherung nach ersetzte-dateien-…/uploads.
         //   (c) Teilarchiv mit Dateien: zusammenführen. Die Zielinstanz behält
         //       ihre übrigen Dateien; überschriebene Originale wandern vorher
         //       nach var/datenmigration/ersetzte-dateien-…, damit auch dieser
@@ -4135,26 +4275,49 @@ class MigrationController extends BaseController {
         $fotoBericht = 'Pferdefotos unverändert';
         $schutzProbleme = [];
         $ersetztDir = $this->stageDir() . '/ersetzte-dateien-' . gmdate('Ymd-His');
+        // Wo der alte Stand von public/uploads liegt - nur genannt, wenn es ihn
+        // in DIESEM Lauf tatsächlich gibt (kein Verweis auf einen leeren Ort).
+        $altStand = null;
         try {
             if ($dateienImArchiv === 0) {
                 $this->removeDir($uploadsNew);
             } elseif ($vollstaendig) {
                 $uploadsOld = $this->uploadsDir() . '.import-alt';
                 $this->removeDir($uploadsOld);
-                if (is_dir($this->uploadsDir())) {
-                    rename($this->uploadsDir(), $uploadsOld);
+                // Der Verzeichnistausch braucht ein umbenennbares
+                // public/uploads. Im Docker-Setup des Kerns ist es ein
+                // eigenes Volume, und rename() eines Mountpoints scheitert
+                // (EBUSY). Dann gibt es KEIN .import-alt - und ein Kopieren
+                // über den Bestand ersetzte gleichnamige Dateien ohne
+                // Rückweg. In diesem Fall derselbe Weg wie storage/horses:
+                // Inhalt dateiweise ersetzen, jedes ersetzte oder entfernte
+                // Original wandert vorher nach ersetzte-dateien-…/uploads.
+                $getauscht = !is_dir($this->uploadsDir());
+                if (!$getauscht && @rename($this->uploadsDir(), $uploadsOld)) {
+                    $getauscht = true;
+                    $altStand = 'public/uploads.import-alt';
                 }
-                // rename() über Verzeichnisgrenzen hinweg schlägt fehl, wenn
-                // Staging und Ziel auf verschiedenen Dateisystemen liegen -
-                // seit das Staging in var/ liegt, ist das kein theoretischer
-                // Fall mehr (eigenes Volume für uploads, siehe
-                // docker-compose.yml des Kerns). Deshalb mit Kopier-Rückfall
-                // statt eines stillen false.
-                if (!@rename($uploadsNew, $this->uploadsDir())) {
-                    $this->copyDir($uploadsNew, $this->uploadsDir());
+                if ($getauscht) {
+                    // rename() über Verzeichnisgrenzen hinweg schlägt fehl,
+                    // wenn Staging und Ziel auf verschiedenen Dateisystemen
+                    // liegen - seit das Staging in var/ liegt, ist das kein
+                    // theoretischer Fall mehr. Deshalb mit Kopier-Rückfall
+                    // statt eines stillen false; der alte Stand liegt hier
+                    // schon in .import-alt (oder es gab keinen).
+                    if (!@rename($uploadsNew, $this->uploadsDir())) {
+                        $this->copyDir($uploadsNew, $this->uploadsDir());
+                        $this->removeDir($uploadsNew);
+                    }
+                    $dateiBericht = $dateienImArchiv . ' Datei(en) ersetzt'
+                        . ($altStand !== null ? ' (alter Stand: ' . $altStand . ')' : '');
+                } else {
+                    $altStand = 'var/datenmigration/' . basename($ersetztDir) . '/uploads';
+                    $inhalt = $this->ersetzeInhalt($uploadsNew, $this->uploadsDir(), $ersetztDir . '/uploads', true);
                     $this->removeDir($uploadsNew);
+                    $dateiBericht = $dateienImArchiv . ' Datei(en) dateiweise ersetzt: ' . $inhalt['neu'] . ' neu, '
+                        . $inhalt['ersetzt'] . ' überschrieben, ' . $inhalt['entfernt'] . ' nur hier vorhandene entfernt'
+                        . ($inhalt['ersetzt'] + $inhalt['entfernt'] > 0 ? ' (gesichert: ' . $altStand . ')' : '');
                 }
-                $dateiBericht = $dateienImArchiv . ' Datei(en) ersetzt (alter Stand: public/uploads.import-alt)';
             } else {
                 $zusammen = $this->mergeUploads($uploadsNew, $this->uploadsDir(), $ersetztDir);
                 $this->removeDir($uploadsNew);
@@ -4186,7 +4349,8 @@ class MigrationController extends BaseController {
                 session_destroy();
             }
             $this->fail('Datenbank importiert, Dateien unvollständig – ' . $e->getMessage() . '. Sicherungen unter '
-                . 'var/datenmigration/ (' . $backupName . ', ersetzte-dateien-…) und public/uploads.import-alt.');
+                . 'var/datenmigration/ (' . $backupName . ', ersetzte-dateien-…)'
+                . ($altStand === 'public/uploads.import-alt' ? ' und public/uploads.import-alt' : '') . '.');
             return;
         }
 

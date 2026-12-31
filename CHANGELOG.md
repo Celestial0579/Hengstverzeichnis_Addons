@@ -8,6 +8,58 @@ Release-Tags `vX.Y.z` folgen der Framework-Linie `X.Y`
 
 ## [Unreleased]
 
+## [0.9.3] – 2026-12-31
+
+Passend zum Kern 0.9.4. `datenmigration` 1.3.5 lässt keine Datenbank-Kopien
+mehr auf dem Server liegen und nimmt keine SVG-Dateien mehr an, die zehn
+Sprach-Addons bekommen die Texte für den Entsperrlink der Anmeldung. Alle
+Addons bleiben bei der Kern-Linie 0.9.
+
+### Sicherheit
+
+- **`datenmigration` (1.3.5): Export-Archive bleiben nicht mehr auf dem Server
+  liegen.** Jeder Export legte das Archiv zusätzlich in `var/datenmigration/`
+  ab, also eine Kopie der Datenbank, die niemand wieder löschte. Jetzt löscht
+  der Server es nach dem Herunterladen, auch wenn der Download abbricht. Wer
+  das Archiv per SFTP abholen will, hakt beim Erstellen *Archiv zusätzlich auf
+  dem Server ablegen* an. **Bereits abgelegte Archive bleiben** und lassen
+  sich in der Übersicht löschen.
+- **`datenmigration` (1.3.4): Der Import übernimmt keine SVG-Dateien mehr.**
+  SVG stand auf der Positivliste der Upload-Endungen. Eine SVG-Datei kann
+  Skript enthalten, und `public/uploads` liefert sie ohne CSP-Sandbox in der
+  Origin der Instanz aus. Ein präpariertes Archiv konnte so Skript
+  einschleusen, das beim Öffnen des Links mit den Rechten eines angemeldeten
+  Admins läuft. Der Kern lehnt SVG beim Logo-Upload aus demselben Grund ab.
+  Ein Archiv mit SVG bricht den Import jetzt ab und nennt die Datei.
+
+### Behoben
+
+- **`datenmigration` (1.3.4): Vollimport sichert überschriebene Uploads auch
+  auf einem Docker-Volume.** Im Docker-Setup des Kerns ist `public/uploads`
+  ein eigenes Volume, und das Umbenennen nach `public/uploads.import-alt`
+  scheiterte unbemerkt. Der Rückfall kopierte das Archiv über den Bestand,
+  gleichnamige Dateien wie das Logo waren ohne Sicherung ersetzt, und
+  Meldung und Protokoll nannten ein `.import-alt`, das es nicht gab. Jetzt
+  wird das Ergebnis des Umbenennens geprüft. Scheitert es, ersetzt der Import
+  den Inhalt dateiweise wie bei `storage/horses`; jedes überschriebene oder
+  nur hier vorhandene Original liegt danach unter
+  `var/datenmigration/ersetzte-dateien-…/uploads`. Meldungen nennen nur noch
+  den Rückweg, den es tatsächlich gibt.
+
+### Hinzugefügt
+
+- **Sprach-Addons (1.0.3): Texte für den Entsperrlink der Anmeldung.** Der
+  Kern 0.9.4 verschickt nach vielen Fehlversuchen einen Entsperrlink; die
+  drei neuen Meldungen sind in allen zehn Sprachen übersetzt.
+
+- **`datenmigration` (1.3.4): Archive und Sicherungen in der Übersicht
+  löschen.** Export-Archive und die Sicherungs-Dumps vor jedem Import sind
+  vollständige Kopien der Datenbank und blieben bis zur Deinstallation in
+  `var/datenmigration/` liegen. Die Übersicht listet jetzt auch die
+  Sicherungen mit Größe und bietet je Datei *Löschen* an (nur
+  Administratoren, mit CSRF-Token, im Protokoll vermerkt). Weil das Löschen
+  endgültig ist, fragt jeder Knopf vorher nach, wie *Import anwenden*.
+
 ## [0.9.2] – 2026-11-15
 
 Patch-Release zur Kern-Linie 0.9, ohne neues Kern-Release: Im Framework hat

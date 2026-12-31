@@ -45,10 +45,7 @@ class SprachAddonVollstaendigkeitTest extends TestCase {
      *
      * @var array<string, string>
      */
-    private const VORAB_SCHLUESSEL = [
-        // Derzeit leer: `auth.login_captcha_required` (Rate-Limits, Audit M7)
-        // kennt der Kern seit dem Pin auf 003b901 selbst.
-    ];
+    private const VORAB_SCHLUESSEL = [];
 
     /** @return array<string, mixed> */
     private static function kernSchluessel(): array {

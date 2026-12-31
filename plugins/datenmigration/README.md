@@ -84,7 +84,11 @@ und beim Import die Pflichtwahl (siehe unten).
 ## Ablauf
 
 1. **Quelle**: Admin → Datenmigration → *Export-Archiv zusammenstellen*,
-   Gruppen wählen, erstellen (liegt danach auch in `var/datenmigration/`).
+   Gruppen wählen, erstellen. Der Server löscht das Archiv, sobald es
+   heruntergeladen ist. Nur mit dem Haken *Archiv zusätzlich auf dem Server
+   ablegen* bleibt es in `var/datenmigration/` — für Archive, die zu groß für
+   den Browser sind und per SFTP abgeholt werden (seit 1.3.5, vorher blieb
+   jedes liegen).
    Teilarchive heißen `datenmigration-teil-…`.
 2. **Ziel**: Archiv hochladen — oder (große Archive, PHP-Upload-Grenzen!) per
    SFTP nach `var/datenmigration/` legen.
@@ -101,6 +105,12 @@ und beim Import die Pflichtwahl (siehe unten).
    Sitzungen beenden → Wartungsmodus aufheben → Dateien und Pferdefotos
    übernehmen → Schutzdateien unter `public/uploads` wiederherstellen. Ein
    abgewiesenes Archiv hinterlässt **keine** Sicherung und ändert nichts.
+5. *Aufräumen*: Abgelegte Archive und Sicherungs-Dumps sind vollständige Kopien der
+   Datenbank und bleiben in `var/datenmigration/` liegen, bis sie gelöscht
+   werden. Die Übersicht listet beide mit Größe und bietet je Datei
+   *Löschen* an (nur Administratoren, mit CSRF-Token, mit Rückfrage, im
+   Protokoll vermerkt). Nach einem gelungenen Umzug dort löschen — sonst leben die
+   Kopien in Server-Backups weiter.
 
 ### Prüfung des Dumps (seit 1.2.0, Audit M1)
 
@@ -261,7 +271,7 @@ Fehlerseite nennt den Pfad der Sicherung. Dann:
 |  | Vollarchiv | Teilarchiv |
 |---|---|---|
 | Datenbank | alle Tabellen ersetzt | nur die enthaltenen Tabellen ersetzt, übrige bleiben stehen |
-| Uploads | Verzeichnistausch, alter Stand bleibt als `public/uploads.import-alt` | zusammengeführt; überschriebene Originale nach `var/datenmigration/ersetzte-dateien-…` |
+| Uploads | Verzeichnistausch, alter Stand bleibt als `public/uploads.import-alt`; lässt sich `public/uploads` nicht umbenennen (Docker-Volume), Inhalt dateiweise ersetzt mit Sicherung nach `var/datenmigration/ersetzte-dateien-…/uploads` | zusammengeführt; überschriebene Originale nach `var/datenmigration/ersetzte-dateien-…` |
 | Uploads ohne Gruppe „Dateien“ | — | `public/uploads` wird **nicht angefasst** |
 | Pferdefotos (`storage/horses`) | Inhalt ersetzt: nur hier vorhandene Fotos wandern nach `var/datenmigration/ersetzte-dateien-…/storage-horses`, `.gitkeep` bleibt | zusammengeführt; überschriebene Fotos nach `var/datenmigration/ersetzte-dateien-…/storage-horses` |
 | Sitzungen | **alle** werden beendet, API-Schlüssel ungültig (Konten sind ausgetauscht) | bleiben bestehen, sofern keine Tabelle der Gruppe „Benutzer“ ersetzt wurde |
@@ -273,15 +283,28 @@ Pferdefotos lässt `storage/horses` in Ruhe.
 
 `storage/horses` wird nie als Verzeichnis getauscht, sondern Datei für Datei:
 Im Docker-Setup des Kerns ist es ein eigenes Volume (`horses_data`), und ein
-Mountpoint lässt sich nicht umbenennen. Unter `storage-horses/` gelten
+Mountpoint lässt sich nicht umbenennen. Für `public/uploads` gilt beim
+Vollarchiv dasselbe, sobald das Umbenennen scheitert (eigenes Volume): Dann
+gibt es kein `public/uploads.import-alt`, sondern jede ersetzte oder nur hier
+vorhandene Datei wandert vorher nach `ersetzte-dateien-…/uploads`;
+Punktdateien (die Schutzdateien) bleiben stehen. Die Abschlussmeldung nennt
+nur den Rückweg, den es in diesem Lauf tatsächlich gibt. Unter `storage-horses/` gelten
 dieselben Pfad- und Namensregeln wie unter `uploads/`; Punktdateien werden
 beim Export ausgelassen und beim Import still verworfen.
+
+Übernommen werden nur die Endungen `jpg`, `jpeg`, `png`, `webp`, `gif`,
+`avif`, `pdf`, `txt` und `csv`. Eine andere Endung bricht den Import ab und
+nennt die Datei. **SVG gehört seit 1.3.4 nicht mehr dazu:** Eine SVG-Datei
+kann Skript enthalten und würde aus `public/uploads` ohne CSP-Sandbox in der
+Origin der Instanz ausgeliefert (Stored XSS); der Kern lehnt SVG beim
+Logo-Upload aus demselben Grund ab.
 
 Nach dem Umschalten stellt der Import **alle** Schutzdateien des Kerns unter
 `public/uploads` wieder her, wo sie fehlen — seit 1.3.0 auch
 `public/uploads/horses/.htaccess` (Audit N1), die liegengebliebene
 Pferdefotos am alten Ort sperrt. Vorlage ist der Stand des Ziels vor dem
-Import (`public/uploads.import-alt`), sonst eine eingebaute Mindestfassung.
+Import (`public/uploads.import-alt`, falls es ihn in diesem Lauf gibt), sonst
+eine eingebaute Mindestfassung.
 Lässt sich eine nicht schreiben, sagen es Abschlussmeldung und Protokoll.
 
 Scheitert die Dateiphase (die Datenbank ist dann schon eingespielt), meldet
@@ -325,10 +348,11 @@ betreffen.
 ## Deinstallation
 
 Das Register `owns` in der `plugin.json` nennt `var/datenmigration`. Dort
-liegen Export-Archive **und die Sicherungs-Dumps vor jedem Import** — also
+liegen abgelegte Export-Archive **und die Sicherungs-Dumps vor jedem Import** — also
 vollständige Kopien der Datenbank samt Benutzertabelle — und unter
 `ersetzte-dateien-…` die beim Import überschriebenen oder entfernten Dateien
-und Pferdefotos. Genau das darf beim
+und Pferdefotos. Archive und Sicherungen lassen sich schon vorher in der
+Übersicht einzeln löschen. Genau das darf beim
 Deinstallieren nicht liegenbleiben; der Kern zeigt vorher, wie viele Dateien es
 sind (Framework#338).
 
@@ -351,5 +375,5 @@ Import zusätzlich am gzip-Trailer (CRC32 und Länge).
 
 Beim Import liegt der geprüfte Dump bis zur Ausführung in
 `var/datenmigration/.import-….sql` (Rechte 0600). Die Datei verschwindet am
-Ende des Laufs; liegengebliebene `.import-*`/`.dump-*`-Dateien älter als eine
-Stunde entfernt der Aufruf der Übersicht.
+Ende des Laufs; liegengebliebene `.import-*`/`.dump-*`/`.export-*`-Dateien älter
+als eine Stunde entfernt der Aufruf der Übersicht.
