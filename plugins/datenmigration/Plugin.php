@@ -4925,8 +4925,7 @@ class MigrationController extends BaseController {
 
     /** @return array<string, string> Nur vorhandene Zeilen */
     private function serverWerteLesen(PDO $db): array {
-        $platzhalter = implode(',', array_fill(0, count(self::SERVER_WERTE), '?'));
-        $stmt = $db->prepare("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ({$platzhalter})");
+        $stmt = $db->prepare('SELECT setting_key, setting_value FROM settings WHERE setting_key IN (?, ?)');
         $stmt->execute(self::SERVER_WERTE);
         return array_map('strval', $stmt->fetchAll(PDO::FETCH_KEY_PAIR));
     }
