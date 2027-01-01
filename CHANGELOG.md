@@ -8,6 +8,11 @@ Release-Tags `vX.Y.z` folgen der Framework-Linie `X.Y`
 
 ## [Unreleased]
 
+## [0.9.4] – 2027-01-01
+
+Passend zum Kern 0.9.5. Wer `datenmigration` nutzt, aktualisiert es vor dem
+nächsten Import. Alle Addons bleiben bei der Kern-Linie 0.9.
+
 ### Hinzugefügt
 
 - **`zuchtschau-ergebnisse` (1.4.0): Ergebnisse über die JSON-API.**
