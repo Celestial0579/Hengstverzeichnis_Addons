@@ -21,6 +21,10 @@ Release-Tags `vX.Y.z` folgen der Framework-Linie `X.Y`
 - **`datenmigration` (1.3.6): IP-Adressen von API-Besuchern nicht im
   Standardexport.** Die neue Kerntabelle `api_guest_requests` gehört zu
   „Benutzer, Gruppen, Rechte“ und geht nur mit, wenn das angehakt ist.
+- **`datenmigration` (1.3.7): Vertrauenswürdige Proxys bleiben beim Import, wie
+  sie sind.** Ab Kern 0.9.5 stehen sie zusammen mit den Tracking-Domains in der
+  Datenbank. Ein Import hätte sonst die Proxys des alten Servers mitgebracht,
+  und der neue hätte ihnen die Besucheradresse geglaubt.
 
 ## [0.9.3] – 2026-12-31
 

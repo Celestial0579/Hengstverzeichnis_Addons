@@ -327,7 +327,8 @@ vollständigen Stand einspielen würde).
 - **Gleiche Kern-Version Pflicht.** Versionsübergreifender Import braucht
   einen Schema-Migrationslauf im Kern (siehe Feature-Request im Framework-Repo).
 - `config/db_config.php`, `APP_KEY`, TLS/Proxy sind Instanz-Infrastruktur und
-  wandern nicht mit. Was mit dem `APP_KEY` verschlüsselt ist, siehe „Anderer
+  wandern nicht mit. Vertrauenswürdige Proxys und Tracking-Domains stehen ab
+  Kern 0.9.5 in der Datenbank. Der Import lässt die Werte des Ziels stehen. Was mit dem `APP_KEY` verschlüsselt ist, siehe „Anderer
   `APP_KEY`“ oben.
 - `storage/` wandert nicht mit — **außer** `storage/horses` (Pferdefotos,
   seit 1.3.0). Dort liegen sonst Protokolle (`storage/logs`) und
