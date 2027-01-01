@@ -25,7 +25,7 @@ class DatenmigrationExportauswahlTest extends TestCase {
      * darunter eine mit Fremdschlüssel auf users (mitglieder-konten).
      */
     private const VORHANDEN = [
-        'addon_repos', 'api_keys', 'audit_logs', 'contact_id_map', 'contacts',
+        'addon_repos', 'api_guest_requests', 'api_keys', 'audit_logs', 'contact_id_map', 'contacts',
         'email_2fa_codes', 'gdpr_requests', 'group_permissions', 'groups', 'horse_media',
         'horse_persons', 'horse_registrations', 'horses', 'login_attempts', 'match_labels',
         'password_resets', 'plugins', 'settings', 'user_groups', 'user_passkeys', 'users',
@@ -59,7 +59,7 @@ class DatenmigrationExportauswahlTest extends TestCase {
         $this->assertNotContains(Exportauswahl::GRUPPE_BENUTZER, $vorgabe);
 
         $tabellen = Exportauswahl::tabellen($vorgabe, self::VORHANDEN);
-        foreach (['users', 'api_keys', 'password_resets', 'group_permissions', 'groups', 'user_groups', 'login_attempts'] as $heikel) {
+        foreach (['users', 'api_keys', 'password_resets', 'group_permissions', 'groups', 'user_groups', 'login_attempts', 'api_guest_requests'] as $heikel) {
             $this->assertNotContains(
                 $heikel,
                 $tabellen,

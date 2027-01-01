@@ -8,6 +8,29 @@ Release-Tags `vX.Y.z` folgen der Framework-Linie `X.Y`
 
 ## [Unreleased]
 
+## [0.9.4] – 2027-01-01
+
+Passend zum Kern 0.9.5. Wer `datenmigration` nutzt, aktualisiert es vor dem
+nächsten Import. Alle Addons bleiben bei der Kern-Linie 0.9.
+
+### Hinzugefügt
+
+- **`zuchtschau-ergebnisse` (1.4.0): Ergebnisse über die JSON-API.**
+  `/api/v1/addons/zuchtschau-ergebnisse/horses/{id}/results` liefert die
+  Ergebnisse eines veröffentlichten Pferds samt Teilwertungen, mit denselben
+  Angaben wie die Detailseite. Nötig ist Kern 0.9.5; auf älteren Kernen ändert
+  sich nichts.
+
+### Sicherheit
+
+- **`datenmigration` (1.3.6): IP-Adressen von API-Besuchern nicht im
+  Standardexport.** Die neue Kerntabelle `api_guest_requests` gehört zu
+  „Benutzer, Gruppen, Rechte“ und geht nur mit, wenn das angehakt ist.
+- **`datenmigration` (1.3.7): Vertrauenswürdige Proxys bleiben beim Import, wie
+  sie sind.** Ab Kern 0.9.5 stehen sie zusammen mit den Tracking-Domains in der
+  Datenbank. Ein Import hätte sonst die Proxys des alten Servers mitgebracht,
+  und der neue hätte ihnen die Besucheradresse geglaubt.
+
 ## [0.9.3] – 2026-12-31
 
 Passend zum Kern 0.9.4. `datenmigration` 1.3.5 lässt keine Datenbank-Kopien

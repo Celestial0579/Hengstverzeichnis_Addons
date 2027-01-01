@@ -52,7 +52,8 @@
 // SFTP/Konsole direkt in var/datenmigration/ der Zielinstanz - die
 // Übersicht listet alles in diesem Verzeichnis zum Prüfen/Anwenden auf.
 //
-// Nicht Teil des Umzugs (bewusst): config/db_config.php, APP_KEY und
+// Nicht Teil des Umzugs (bewusst): config/db_config.php, vertrauenswürdige
+// Proxys und Tracking-Domains (SERVER_WERTE), APP_KEY und
 // TLS/Proxy-Konfiguration - das ist Instanz-Infrastruktur, keine Daten. Was
 // mit dem APP_KEY verschlüsselt in der Datenbank liegt (SMTP- und
 // Backup-Zugangsdaten, Addon-Secrets, TOTP-Geheimnisse), ist dagegen an ihn
@@ -301,6 +302,8 @@ final class Exportauswahl {
         'api_keys' => self::GRUPPE_BENUTZER,
         'password_resets' => self::GRUPPE_BENUTZER,
         'login_attempts' => self::GRUPPE_BENUTZER,
+        // IP-Adressen von Besuchern der JSON-API (ab Kern 0.9.5).
+        'api_guest_requests' => self::GRUPPE_BENUTZER,
     ];
 
     /**
@@ -4192,6 +4195,9 @@ class MigrationController extends BaseController {
                 // Keine users-Tabelle: dann gibt es auch keine Sitzung.
             }
 
+            // Was nur für diesen Server gilt, VOR dem ersten DROP merken.
+            $serverWerte = $this->serverWerteLesen($imp);
+
             // Zweiter Durchlauf über die Zwischendatei: erneut geprüft, an den
             // Plan gebunden, ausgeführt.
             $this->spieleDumpEin(
@@ -4208,6 +4214,9 @@ class MigrationController extends BaseController {
             // Zugangsdaten an den APP_KEY dieser Instanz angleichen (M25) -
             // noch unter Wartungsmodus und im Rückweg-try.
             $schluesselBericht = $this->schluesselAngleichen($imp, $bedarf, $geheimnisse);
+            if (in_array('settings', $befund->ersetzt(), true)) {
+                $this->serverWerteZuruecksetzen($imp, $serverWerte);
+            }
             $unlesbar = $this->zaehleUnlesbare($imp, $befund);
 
             if ($benutzerErsetzt) {
@@ -4905,6 +4914,39 @@ class MigrationController extends BaseController {
             $bericht[] = $bedarf['passkeys'] . ' Passkey(s) betroffen (neu zu registrieren)';
         }
         return $bericht;
+    }
+
+    /**
+     * Einstellungen, die den Server beschreiben und nicht die Daten: wessen
+     * X-Forwarded-For geglaubt wird und unter welchen Namen er erreichbar ist.
+     * Ab Kern 0.9.5 stehen sie in `settings`, vorher in config/db_config.php.
+     */
+    private const SERVER_WERTE = ['trusted_proxies', 'tracking_domains'];
+
+    /** @return array<string, string> Nur vorhandene Zeilen */
+    private function serverWerteLesen(PDO $db): array {
+        $stmt = $db->prepare('SELECT setting_key, setting_value FROM settings WHERE setting_key IN (?, ?)');
+        $stmt->execute(self::SERVER_WERTE);
+        return array_map('strval', $stmt->fetchAll(PDO::FETCH_KEY_PAIR));
+    }
+
+    /**
+     * Setzt nach dem Import die Werte dieses Servers wieder ein. Ohne diesen
+     * Schritt vertraute er den Proxys des Quellservers, und wer unter einer
+     * dieser Adressen sitzt, könnte sich als beliebiger Besucher ausgeben.
+     * Hatte dieser Server keine Zeile, hat er danach auch keine.
+     *
+     * @param array<string, string> $werte
+     */
+    private function serverWerteZuruecksetzen(PDO $db, array $werte): void {
+        $weg = $db->prepare('DELETE FROM settings WHERE setting_key = ?');
+        $setzen = $db->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)');
+        foreach (self::SERVER_WERTE as $name) {
+            $weg->execute([$name]);
+            if (isset($werte[$name])) {
+                $setzen->execute([$name, $werte[$name]]);
+            }
+        }
     }
 
     /**

@@ -2105,4 +2105,34 @@ class DatenmigrationPluginTest extends FunctionalTestCase {
         $this->assertSame('', $this->einstellung('smtp_pass'), 'Nicht entschlüsselbares smtp_pass wurde nicht geleert');
         $this->assertSame($seitenname, $this->einstellung('site_name'), 'Das manipulierte Manifest hat site_name geleert');
     }
+
+    /**
+     * Vertrauenswürdige Proxys und Tracking-Domains gehören zum Server, nicht
+     * zu den Daten: Nach dem Import gelten weiter die des Ziels. Hatte das
+     * Ziel keine, kommt auch keine mit.
+     */
+    public function testImportBehaeltProxysUndDomainsDiesesServers(): void {
+        $admin = $this->aktiviertesAddon();
+        try {
+            $this->setzeServerWerte(['trusted_proxies' => '203.0.113.7', 'tracking_domains' => 'quelle.example']);
+            $name = $this->legeAb($this->exportiere($admin, ['einstellungen'])['body'], 'server-werte');
+
+            $this->setzeServerWerte(['trusted_proxies' => '198.51.100.9']);
+            $apply = $this->wendeAn($admin, $name);
+            $this->assertSame('/plugin/datenmigration/uebersicht?hinweis=importiert', $apply->location(), $apply->body);
+            $this->assertSame('198.51.100.9', $this->einstellung('trusted_proxies'), 'Proxy der Quelle übernommen');
+            $this->assertNull($this->einstellung('tracking_domains'), 'Tracking-Domain der Quelle übernommen');
+        } finally {
+            $this->setzeServerWerte([]);
+        }
+    }
+
+    /** @param array<string, string> $werte Was fehlt, hat danach keine Zeile */
+    private function setzeServerWerte(array $werte): void {
+        $db = Database::getInstance();
+        $db->exec("DELETE FROM settings WHERE setting_key IN ('trusted_proxies', 'tracking_domains')");
+        foreach ($werte as $name => $wert) {
+            $db->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)')->execute([$name, $wert]);
+        }
+    }
 }

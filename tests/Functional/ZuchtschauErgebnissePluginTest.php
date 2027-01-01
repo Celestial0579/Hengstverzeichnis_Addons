@@ -399,6 +399,90 @@ class ZuchtschauErgebnissePluginTest extends FunctionalTestCase {
     }
 
     /**
+     * Die Ergebnisse in der JSON-API des Kerns: dieselben Angaben wie auf der
+     * Detailseite, nur mit Schlüssel und Recht, nur bei veröffentlichten
+     * Pferden - und gar nicht, solange das Addon aus ist.
+     */
+    public function testErgebnisseUeberDieApi(): void {
+        if (!class_exists(\App\Api\AddonApi::class)) {
+            $this->markTestSkipped('Der gepinnte Kern kennt noch keine Addon-Adressen in der JSON-API (ab 0.9.5).');
+        }
+        $admin = $this->authenticatedClient();
+        $this->schalte($admin, true);
+
+        $unique = uniqid();
+        $pferd = $this->createHorse($admin, "ZSApi-{$unique}", ['status' => 'active']);
+        $csrf = $admin->get('/admin/horses/edit?id=' . $pferd)->formField('csrf_token') ?? '';
+        $admin->post(self::ALTE_SEITE . '/store', [
+            'csrf_token' => $csrf, 'horse_id' => (string) $pferd, 'event_name' => "Alt-{$unique}", 'event_date' => '2023-05-01',
+        ]);
+        $admin->post(self::ALTE_SEITE . '/store', [
+            'csrf_token' => $csrf, 'horse_id' => (string) $pferd, 'event_name' => "Neu-{$unique}", 'event_date' => '2024-06-15',
+            'category' => 'Körung', 'score' => '8,5', 'judge' => 'Dr. Testrichter', 'placement' => '1. Platz', 'comment' => 'Guter Gang.',
+        ]);
+        $db = \App\Database::getInstance();
+        $stmt = $db->prepare('SELECT id FROM `plugin_zuchtschau_ergebnisse` WHERE event_name = ?');
+        $stmt->execute(["Neu-{$unique}"]);
+        $ergebnisId = (int) $stmt->fetchColumn();
+        $admin->post(self::ALTE_SEITE . '/teilwertung/store', [
+            'csrf_token' => $csrf, 'ergebnis_id' => (string) $ergebnisId, 'bezeichnung' => 'Dressur', 'note' => '7,8', 'zeit' => '4:32,1',
+        ]);
+
+        $lesen = $this->schluessel($admin, "ZSApi lesen {$unique}", 'horses.view');
+        $fremd = $this->schluessel($admin, "ZSApi fremd {$unique}", 'contacts.view');
+        $adresse = "/api/v1/addons/zuchtschau-ergebnisse/horses/{$pferd}/results";
+        $client = $this->newClient();
+
+        $antwort = $client->get($adresse, $lesen);
+        $this->assertSame(200, $antwort->statusCode, $antwort->body);
+        $daten = json_decode($antwort->body, true)['data'];
+        $this->assertSame(["Neu-{$unique}", "Alt-{$unique}"], array_column($daten, 'event_name'), 'neueste zuerst');
+        $this->assertSame([
+            'id' => $ergebnisId, 'event_name' => "Neu-{$unique}", 'event_date' => '2024-06-15', 'category' => 'Körung',
+            'score' => '8,5', 'placement' => '1. Platz', 'judge' => 'Dr. Testrichter', 'comment' => 'Guter Gang.',
+            'parts' => [['name' => 'Dressur', 'rating' => null, 'score' => '7,8', 'placement' => null, 'distance' => null, 'time' => '4:32,1']],
+        ], $daten[0]);
+        $this->assertSame([], $daten[1]['parts']);
+
+        // Antwort und Beschreibung nennen dieselben Felder.
+        $schemas = json_decode($client->get('/api/openapi')->body, true)['components']['schemas'];
+        $this->assertSame(array_keys($daten[0]), $schemas['ZuchtschauErgebnisse_Result']['required']);
+        $this->assertSame(array_keys($daten[0]['parts'][0]), $schemas['ZuchtschauErgebnisse_Part']['required']);
+
+        $this->assertSame(401, $client->get($adresse, ['Authorization' => 'Bearer falsch'])->statusCode);
+        $this->assertSame(403, $client->get($adresse, $fremd)->statusCode);
+
+        $db->prepare('UPDATE horses SET is_published = 0 WHERE id = ?')->execute([$pferd]);
+        $verborgen = $client->get($adresse, $lesen);
+        $this->assertSame([404, 'not_found'], [$verborgen->statusCode, json_decode($verborgen->body, true)['code']]);
+        $this->assertStringNotContainsString($unique, $verborgen->body);
+
+        $db->prepare('UPDATE horses SET is_published = 1 WHERE id = ?')->execute([$pferd]);
+        $this->schalte($admin, false);
+        $aus = $client->get($adresse, $lesen);
+        $this->assertSame([404, 'unknown_address'], [$aus->statusCode, json_decode($aus->body, true)['code']]);
+        $this->assertStringNotContainsString('zuchtschau', $client->get('/api/openapi')->body);
+        $db->exec("DELETE FROM api_keys WHERE label LIKE 'ZSApi %'");
+    }
+
+    private function schalte(\Tests\Support\HttpClient $admin, bool $an): void {
+        $antwort = $admin->post('/admin/plugins/toggle', [
+            'csrf_token' => $this->currentCsrfToken($admin), 'slug' => self::SLUG,
+        ] + ($an ? ['enable' => '1'] : []));
+        $this->assertSame('/admin/plugins?success=1', $antwort->location());
+    }
+
+    /** @return array<string, string> Kopfzeile mit einem neuen Schlüssel */
+    private function schluessel(\Tests\Support\HttpClient $admin, string $bezeichnung, string $recht): array {
+        $admin->post('/api-keys/create', [
+            'csrf_token' => $admin->get('/api-keys')->formField('csrf_token') ?? '',
+            'label' => $bezeichnung, 'scope_mode' => 'custom', 'scope' => [$recht],
+        ]);
+        $this->assertSame(1, preg_match('/hv_[0-9a-f]{64}/', $admin->get('/api-keys')->body, $treffer));
+        return ['Authorization' => 'Bearer ' . $treffer[0]];
+    }
+
+    /**
      * Protokolleinträge dieses Addons zu einer Aktion und einem Bezug.
      * Kategorie ist fest der Addon-Slug (#134) - die Auswahlliste der
      * Protokollansicht entsteht im Kern aus SELECT DISTINCT category.
