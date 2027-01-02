@@ -8,6 +8,10 @@ Release-Tags `vX.Y.z` folgen der Framework-Linie `X.Y`
 
 ## [Unreleased]
 
+### Behoben
+- **zuchtschau-ergebnisse 1.4.1:** Das Datum erscheint auf der Pferdeseite und
+  in der Pflege wie im Kern (24.11.1994 statt 1994-11-24), je nach Sprache.
+
 ## [0.9.4] – 2027-01-01
 
 Passend zum Kern 0.9.5. Wer `datenmigration` nutzt, aktualisiert es vor dem

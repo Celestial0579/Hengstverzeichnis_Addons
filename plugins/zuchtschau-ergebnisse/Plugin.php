@@ -135,7 +135,7 @@ class Plugin {
 
             $html .= '<div class="zs-abschnitt-kopf">';
             $html .= '<strong>' . $esc($row['event_name'])
-                . ($row['event_date'] !== null ? ' (' . $esc($row['event_date']) . ')' : '') . '</strong>';
+                . ($row['event_date'] !== null ? ' (' . $esc($this->datumAnzeigen($row['event_date'])) . ')' : '') . '</strong>';
             $html .= '<form method="POST" action="/plugin/zuchtschau-ergebnisse/ergebnisse/delete" style="margin:0;"'
                 . ' onsubmit="return confirm(\'Ergebnis wirklich löschen? Zugehörige Teilwertungen werden mitgelöscht.\');">'
                 . '<input type="hidden" name="csrf_token" value="' . $esc($csrfToken) . '">'
@@ -343,7 +343,7 @@ class Plugin {
         foreach ($results as $row) {
             $html .= '<tr style="border-bottom:1px solid var(--border-color);">';
             $html .= '<td style="padding:0.4rem;">' . htmlspecialchars((string) $row['event_name'], ENT_QUOTES, 'UTF-8') . '</td>';
-            $html .= '<td style="padding:0.4rem;">' . htmlspecialchars((string) ($row['event_date'] ?? '–'), ENT_QUOTES, 'UTF-8') . '</td>';
+            $html .= '<td style="padding:0.4rem;">' . htmlspecialchars($this->datumAnzeigen($row['event_date']), ENT_QUOTES, 'UTF-8') . '</td>';
             $html .= '<td style="padding:0.4rem;">' . htmlspecialchars((string) ($row['category'] ?? '–'), ENT_QUOTES, 'UTF-8') . '</td>';
             $html .= '<td style="padding:0.4rem;">' . htmlspecialchars((string) ($row['score'] ?? '–'), ENT_QUOTES, 'UTF-8') . '</td>';
             $html .= '<td style="padding:0.4rem;">' . htmlspecialchars((string) ($row['placement'] ?? '–'), ENT_QUOTES, 'UTF-8') . '</td>';
@@ -383,6 +383,24 @@ class Plugin {
 
         $sections[] = $html;
         return $sections;
+    }
+
+    /**
+     * Zeigt ein Datum so, wie der Kern es auf derselben Seite tut (Deutsch
+     * 24.11.1994), statt des Datenbankformats 1994-11-24. Unlesbare Altwerte
+     * bleiben unverändert sichtbar, damit die Pflege sie findet.
+     */
+    private function datumAnzeigen(mixed $wert): string {
+        $wert = trim((string) $wert);
+        if ($wert === '') {
+            return '–';
+        }
+        $datum = \DateTimeImmutable::createFromFormat('!Y-m-d', substr($wert, 0, 10));
+        if ($datum === false || $datum->format('Y-m-d') !== substr($wert, 0, 10)) {
+            return $wert;
+        }
+        $format = class_exists(\App\I18n\Translator::class) ? \App\I18n\Translator::t('format.date') : '';
+        return $datum->format($format === '' || $format === 'format.date' ? 'd.m.Y' : $format);
     }
 
     /**

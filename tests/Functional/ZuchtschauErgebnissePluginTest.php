@@ -138,6 +138,8 @@ class ZuchtschauErgebnissePluginTest extends FunctionalTestCase {
         $this->assertStringContainsString('Zuchtschau-/Körungsergebnisse', $detailAfter->body);
         $this->assertStringContainsString($eventName, $detailAfter->body);
         $this->assertStringContainsString('Dr. Testrichter', $detailAfter->body);
+        $this->assertStringContainsString('15.06.2024', $detailAfter->body, 'Datum wie im Kern, nicht im Datenbankformat.');
+        $this->assertStringNotContainsString('2024-06-15', $detailAfter->body);
         $this->assertStringContainsString('Hervorragende Bewegungsqualität.', $detailAfter->body);
 
         // 7. Zweite Ebene (#82/#124): Teilwertung am gespeicherten Ergebnis
